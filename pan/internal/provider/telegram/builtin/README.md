@@ -9,4 +9,4 @@ api_hash=0123456789abcdef0123456789abcdef
 ```
 
 没有 `api.txt` 时，用户第一次登录 Telegram 时要在登录窗口的「API 凭据」里填自己申请的。
-电脑版（打包.bat / 编译网盘引擎.bat）和安卓版（Gradle 的 buildPanEngine）编译的是同一份代码，都会带上。
+电脑版（build.bat / build_engine.bat）和安卓版（Gradle 的 buildPanEngine）编译的是同一份代码，都会带上。

@@ -28,7 +28,7 @@ excludes = ['tkinter', 'unittest', 'pydoc', 'PySide6.QtNetwork', 'PySide6.QtQml'
             'PySide6.QtSql', 'PySide6.QtTest', 'PySide6.QtXml', 'PySide6.QtOpenGL', 'PySide6.QtPdf',
             'PySide6.QtDBus', 'PySide6.QtConcurrent', 'PySide6.QtPrintSupport']
 
-# 网盘解析下载引擎（Go 编写，源码在 pan/；打包.bat 会先编译它）放进 _internal，由 app/pan.py 启动
+# 网盘解析下载引擎（Go 编写，源码在 pan/；build.bat 会先编译它）放进 _internal，由 app/pan.py 启动
 binaries = [('pan/bin/pan-engine.exe', '.')]
 
 a = Analysis(['main.py'], pathex=['.'], hiddenimports=hiddenimports, datas=datas, binaries=binaries, excludes=excludes)

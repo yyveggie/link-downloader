@@ -16,7 +16,7 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QGuiApplication, QImage, QPainter
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SRC_ICON = os.path.join(ROOT, '图标设计', '星芒落点', '图标_1024.png')
+SRC_ICON = os.path.join(ROOT, 'mac', 'icon_1024.png')
 SRC_MONO = os.path.join(ROOT, 'android', 'app', 'src', 'main', 'res', 'mipmap-xxxhdpi', 'ic_launcher_monochrome.png')
 BODY = 824              # macOS 图标版式：1024 画布里主体的边长
 

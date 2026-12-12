@@ -74,7 +74,7 @@ def magnet_links(text):
 
 def engine_path():
     """打包版在 _internal 里（Mac 版在 .app/Contents/Frameworks）；源码运行时在 pan/bin
-    （Windows 用 编译网盘引擎.bat 生成，Mac 用 mac/build_engine.sh）。"""
+    （Windows 用 build_engine.bat 生成，Mac 用 mac/build_engine.sh）。"""
     if getattr(sys, 'frozen', False):
         return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(sys.executable)), exe('pan-engine'))
     return os.path.join(ROOT, 'pan', 'bin', exe('pan-engine'))

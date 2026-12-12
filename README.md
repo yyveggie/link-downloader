@@ -3,8 +3,8 @@
 **English** · [中文](#中文)
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="mac/screenshot-dark.png">
-  <img alt="Link Downloader on macOS" src="mac/screenshot-light.png">
+  <source media="(prefers-color-scheme: dark)" srcset="screenshots/mac-dark.png">
+  <img alt="Link Downloader on macOS" src="screenshots/mac-light.png">
 </picture>
 
 An unofficial macOS port of [Link Downloader](https://github.com/MoyerZhang-Claude/link-downloader) by MoyerZhang-Claude.
@@ -113,8 +113,8 @@ Mac 版的问题请在本仓库提，不要打扰原作者。
 
 Windows · 电脑版
 
-![Windows 版界面](界面设计/电脑版界面预览.png)
+![Windows 版界面](screenshots/windows.png)
 
 Android · 安卓版
 
-![安卓版界面](界面设计/安卓版界面预览.png)
+![安卓版界面](screenshots/android.png)

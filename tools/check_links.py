@@ -3,7 +3,7 @@
 用法（项目根目录）：
     .venv\\Scripts\\python.exe tools\\check_links.py              # 默认读 test.txt
     .venv\\Scripts\\python.exe tools\\check_links.py 链接文件.txt
-或者直接双击「测试解析.bat」。
+或者直接双击「check_links.bat」。
 
 - 链接文件里可以夹杂任何文字（分享文案、备注），只挑出里面的链接；网盘链接跳过（网盘用 pan\\cmd\\pandl-check 测）。
 - 「解析」通过后还会真的去请求视频地址（只取开头 64 KB，不保存）：
@@ -141,7 +141,7 @@ def main():
     for mark, plat, title, note, secs in rows:
         print(f'{mark} [{plat}] {title}  ({secs:.1f}s)\n    {note}')
     print()
-    print('全部通过' if not failed else f'{failed} 个失败：先试试「更新内核.bat」；抖音 / 快手是自研解析，要改 app/extractors.py')
+    print('全部通过' if not failed else f'{failed} 个失败：先试试「update_core.bat」；抖音 / 快手是自研解析，要改 app/extractors.py')
     return 1 if failed else 0
 
 

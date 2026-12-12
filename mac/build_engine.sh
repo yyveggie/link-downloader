@@ -1,5 +1,5 @@
 #!/bin/bash
-# 编译网盘解析下载引擎（Go 编写，源码在 pan 文件夹）：生成 pan/bin/pan-engine（Mac 版，和 编译网盘引擎.bat 对应）
+# 编译网盘解析下载引擎（Go 编写，源码在 pan 文件夹）：生成 pan/bin/pan-engine（Mac 版，和 build_engine.bat 对应）
 # 需要 Go 1.27 以上：brew install go
 # 国内网络连不上 proxy.golang.org 时，先设置模块代理再运行，例如：GOPROXY=https://goproxy.io,direct mac/build_engine.sh
 # （下载的模块都会和 pan/go.sum 里记录的校验值核对，换代理不影响安全）

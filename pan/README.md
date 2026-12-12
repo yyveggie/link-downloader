@@ -7,9 +7,8 @@
   queue（下载队列）、provider（百度网盘 / 夸克网盘 / 123云盘 / Mega / 直链）、account（DPAPI 加密保存账号）
 - `cmd/pan-engine/`：给界面用的后台进程。标准输入一行一个 JSON 请求，标准输出一行一个回复或事件，详见 main.go 开头。
 - `cmd/pandl-cli/`、`cmd/pandl-check/`、`cmd/speedtest/`：开发用的命令行工具（用真实分享测试解析和下载）。
-- `docs/`：PanDL 的设计方案、各轮交接记录和阶段验收（里面提到的 Wails 外壳、安卓版是原项目的内容）。
 
-编译（需要 Go 1.26+）：在项目根目录运行 `编译网盘引擎.bat`，或
+编译（需要 Go 1.26+）：在项目根目录运行 `build_engine.bat`，或
 
 ```bash
 cd pan

@@ -1,5 +1,5 @@
 ﻿; 链接解析下载器 安装包（Inno Setup 6）
-; 由 打包.bat 调用：ISCC /DAppVersion=x.y.z installer.iss
+; 由 build.bat 调用：ISCC /DAppVersion=x.y.z installer.iss
 ; 先运行 PyInstaller 生成 dist\链接解析下载器，再打成安装包 dist\installer\LinkDownloader-x.y.z-windows-setup.exe
 ;
 ; 装在当前用户的 %LOCALAPPDATA%\Programs 下，不需要管理员权限。

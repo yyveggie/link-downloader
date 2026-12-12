@@ -1,5 +1,5 @@
 #!/bin/bash
-# 打包 Mac 版（和 Windows 的 打包.bat 对应）：
+# 打包 Mac 版（和 Windows 的 build.bat 对应）：
 #   dist/链接解析下载器.app                         双击运行，或拖进「应用程序」
 #   dist/LinkDownloader-<版本>-macos-<芯片>.dmg      发给别人用的安装镜像（打开后把 App 拖进「应用程序」）
 #
