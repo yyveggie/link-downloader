@@ -936,5 +936,61 @@ class TelegramRoutingTest(unittest.TestCase):
         h.conn.close()
 
 
+class QuickTimeTest(unittest.TestCase):
+    """Mac：QuickTime 能不能放、该怎么处理（只测判断逻辑，任何系统上都能跑）。"""
+
+    @staticmethod
+    def _v(codec, tag='', pix='yuv420p'):
+        return {'index': 0, 'codec_type': 'video', 'codec_name': codec, 'codec_tag_string': tag, 'pix_fmt': pix,
+                'disposition': {'attached_pic': 0}}
+
+    def test_plan(self):
+        from app import quicktime as qt
+        aac = {'index': 1, 'codec_type': 'audio', 'codec_name': 'aac'}
+        cover = {'index': 2, 'codec_type': 'video', 'codec_name': 'mjpeg', 'disposition': {'attached_pic': 1}}
+        self.assertEqual(qt.plan([self._v('vp9', 'vp09'), aac, cover], av1=True), 'encode')
+        self.assertEqual(qt.plan([self._v('av1', 'av01'), aac], av1=False), 'encode')
+        self.assertIsNone(qt.plan([self._v('av1', 'av01'), aac], av1=True))
+        self.assertEqual(qt.plan([self._v('hevc', 'hev1'), aac], av1=True), 'retag')
+        self.assertIsNone(qt.plan([self._v('hevc', 'hvc1'), aac], av1=True))
+        self.assertIsNone(qt.plan([self._v('h264', 'avc1'), aac, cover], av1=False))     # 封面不算主画面
+        vorbis = {'index': 1, 'codec_type': 'audio', 'codec_name': 'vorbis'}
+        self.assertEqual(qt.plan([self._v('h264', 'avc1'), vorbis], av1=False), 'encode')
+
+    def test_hdr_stays_10_bit_and_odd_colors_are_dropped(self):
+        from app import quicktime as qt
+        hdr = dict(self._v('vp9', 'vp09', 'yuv420p10le'), bit_rate='20000000', color_primaries='bt2020',
+                   color_transfer='smpte2084', color_space='bt2020nc')
+        args = qt.encode_args([hdr])
+        self.assertIn('main10', args)
+        self.assertIn('smpte2084', args)
+        self.assertIn('22000k', args)
+        rgb = dict(self._v('vp9', 'vp09', 'gbrp'), height=2160, color_space='gbr')
+        args = qt.encode_args([rgb])
+        self.assertNotIn('gbr', args)
+        self.assertIn('18000k', args)        # 没有原码率：按分辨率给
+
+    def _youtube_4k(self):
+        fmt = lambda fid, vcodec, h, tbr: {'format_id': fid, 'vcodec': vcodec, 'acodec': 'none', 'height': h,
+                                           'width': h * 16 // 9, 'tbr': tbr, 'ext': 'mp4', 'protocol': 'https'}
+        return {'duration': 100, 'formats': [
+            fmt('137', 'avc1.640028', 1080, 4000), fmt('313', 'vp09.00.51.08', 2160, 17000),
+            fmt('401', 'av01.0.12M.08', 2160, 12000),
+            {'format_id': '140', 'vcodec': 'none', 'acodec': 'mp4a.40.2', 'abr': 128, 'ext': 'm4a', 'protocol': 'https'}]}
+
+    def _pick_2160(self, **patches):
+        from unittest import mock
+        from app import quicktime as qt
+        with mock.patch.object(core, 'IS_MAC', patches['mac']), \
+                mock.patch.object(qt, 'av1_hw', return_value=patches.get('av1', False)):
+            opts = core.build_options(self._youtube_4k(), 'compat')
+        return next(o for o in opts if o.res == 2160).streams[0][0]
+
+    def test_mac_compat_picks_what_quicktime_plays(self):
+        self.assertEqual(self._pick_2160(mac=True, av1=True), '401')      # M3 起：AV1
+        self.assertEqual(self._pick_2160(mac=True, av1=False), '313')     # 更早的 Mac：VP9，下载后转码
+        self.assertEqual(self._pick_2160(mac=False), '313')               # Windows / 安卓不变
+
+
 if __name__ == '__main__':
     unittest.main()

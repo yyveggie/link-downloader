@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 from . import bilibili, collection, core_update, danmaku, runtime_update, secure_store
 from .config import DATA, FILENAME_TEMPLATES, ROOT, ffmpeg_dir
-from .osutil import DESKTOP, exe
+from .osutil import DESKTOP, IS_MAC, exe
 
 # yt-dlp 首次导入较慢（冷启动可达数秒），延迟到第一次使用或后台预加载时再导入，让窗口先显示出来
 _yt = None
@@ -686,7 +686,11 @@ def build_options(info, codec_pref='compat', merge_audio=None, hdr=True):
         return gallery_options(info, codec_pref, merge_audio, hdr)
     formats = info.get('formats') or ([info] if info.get('url') else [])
     duration = info.get('duration')
-    rank = _CODEC_RANK.get(codec_pref, _CODEC_RANK['compat'])
+    if IS_MAC and codec_pref == 'compat':
+        from . import quicktime          # Mac：按 QuickTime 能不能放来排（M3 起 AV1 排在 VP9 前面）
+        rank = quicktime.compat_rank()
+    else:
+        rank = _CODEC_RANK.get(codec_pref, _CODEC_RANK['compat'])
 
     images = [f for f in formats if f.get('vcodec') == 'none' and f.get('acodec') == 'none'
               and f.get('ext') in ('jpg', 'jpeg', 'png', 'webp')]
@@ -1396,6 +1400,7 @@ class DownloadManager:
                 if path:
                     task.filepath = path
                 self._drop_old_partials(task, first_name)
+                self._quicktime(task)
                 self._download_extras(task, logger)
                 self._finish(task, logger.already_downloaded and not (resumed or locked or reparsed))
                 return
@@ -1643,6 +1648,44 @@ class DownloadManager:
         task.extras = got + (['danmaku'] if os.path.exists(base + '.danmaku.ass') else [])
         if 'danmaku' in task.extras and s.burn_danmaku and task.option.kind == 'video':
             self._burn_danmaku(task, base, s)
+        task.stage = ''
+
+    def _quicktime(self, task):
+        """Mac：下好的视频 QuickTime 放不了时（YouTube 2K/4K 的 VP9 等）转成 H.265；H.265 标签不对的只改标签。"""
+        if not IS_MAC or task.option.kind != 'video' or not task.filepath or not os.path.isfile(task.filepath):
+            return
+        ff = os.path.join(ffmpeg_dir() or '', exe('ffmpeg'))
+        if not os.path.isfile(ff):
+            return
+        from . import quicktime
+        last = [0.0]
+
+        def start(action):
+            task.status, task.stage = MERGING, '转成 QuickTime 格式' if action == 'encode' else '改成 QuickTime 格式'
+            self.on_update(task)
+
+        def progress(p):
+            now = time.monotonic()
+            if now - last[0] >= 0.3:
+                last[0] = now
+                task.stage = f'转成 QuickTime 格式 {p * 100:.0f}%'
+                self.on_update(task)
+        t0 = time.monotonic()
+        try:
+            dur = (task.section[1] - task.section[0]) if task.section else task.video.info.get('duration')
+            path, action = quicktime.fix_file(ff, task.filepath, encode=self.get_settings().codec_preference == 'compat',
+                                              duration=dur, on_progress=progress, on_start=start,
+                                              should_stop=lambda: bool(task._stop))
+        except InterruptedError:
+            raise yt().DownloadCancelled()
+        except Exception as e:  # noqa: BLE001 - 转换失败不影响已经下好的视频
+            self.log('warning', f'[任务{task.id}] 转成 QuickTime 能播放的格式失败（原视频保留）：{e}')
+            task.stage = ''
+            return
+        if action:
+            task.filepath = path
+            what = '已转成 H.265' if action == 'encode' else '已改好 H.265 的标签'
+            self.log('info', f'[任务{task.id}] {what}，QuickTime 可以直接播放（用时 {time.monotonic() - t0:.0f} 秒）')
         task.stage = ''
 
     def _burn_danmaku(self, task, base, s):

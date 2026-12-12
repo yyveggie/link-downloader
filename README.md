@@ -26,6 +26,7 @@ Get `LinkDownloader-x.x.x-macos-arm64.dmg` from [Releases](https://github.com/yy
 
 - Needs macOS 26 or later on an Apple Silicon Mac.
 - The app isn't notarized by Apple, so the first time, right-click it in Applications and choose **Open**.
+- Downloads open in QuickTime. YouTube has no H.264 above 1080p, so 4K comes as AV1 on M3 and newer Macs, or is converted to H.265 after downloading.
 
 For Windows or Android, use the [original project](https://github.com/MoyerZhang-Claude/link-downloader/releases/latest).
 
@@ -76,6 +77,7 @@ Please report Mac problems here, not to the original author.
 
 - 需要 macOS 26 以上、Apple 芯片的 Mac
 - App 没有经过苹果公证，第一次打开时在「应用程序」里右键 App，选「打开」
+- 下载的视频都能用 QuickTime 打开。YouTube 1080p 以上没有 H.264：M3 及更新的 Mac 下载 AV1，其他 Mac 下载后自动转成 H.265
 
 Windows、安卓版请到[原项目](https://github.com/MoyerZhang-Claude/link-downloader/releases/latest)下载。
 
