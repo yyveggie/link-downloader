@@ -87,7 +87,7 @@ echo "没有问题"
 
 step "签名（ad-hoc，本机签名）"
 # 没有开发者证书：用 ad-hoc 签名（Apple 芯片上的程序必须有签名才能运行）。
-# 别的 Mac 从网上下载后第一次打开要右键 →「打开」（见 mac/README.md）
+# 别的 Mac 从网上下载后第一次打开要右键 →「打开」（见 README.md）
 codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP" && echo "签名校验通过"
 
