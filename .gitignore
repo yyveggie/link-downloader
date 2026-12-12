@@ -36,6 +36,9 @@ local.properties
 /build/
 /build_single_instance/
 /ffmpeg/
+# Mac 版：编译出的网盘引擎、打包出的安装镜像
+/pan/bin/
+*.dmg
 *.apk
 *.aab
 *.zip

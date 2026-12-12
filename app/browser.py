@@ -1,7 +1,8 @@
 """内置浏览器：独立配置的 Edge（没有就用 Chrome）+ Chrome DevTools 协议（CDP）。
+Mac 版依次找 Chrome、Edge、Chromium、Brave（Safari 不支持 CDP）。
 
 不内嵌浏览器内核（QtWebEngine 会让安装包大 100 MB 以上），而是用电脑上已有的 Edge / Chrome，
-给它一个只属于本软件的配置目录（%APPDATA%\\VideoDownloader\\browser），通过 CDP 和它说话：
+给它一个只属于本软件的配置目录（数据目录下的 browser 文件夹），通过 CDP 和它说话：
 - 网站登录：在这个浏览器窗口里登录网站，再让浏览器把它自己解密好的 Cookie 交出来
   （新版 Chrome / Edge 的 Cookie 加了密，从外面读不出来；这样就绕开了）。
 - 网页资源嗅探：页面真正播放视频时监听网络请求（见 sniffer.py）。
@@ -14,11 +15,13 @@
 """
 import json
 import os
+import signal
 import subprocess
 import threading
 import time
 
 from .config import DATA
+from .osutil import IS_MAC, IS_WIN
 
 PROFILE_DIR = os.path.join(DATA, 'browser')
 _PORT_FILE = os.path.join(PROFILE_DIR, 'DevToolsActivePort')
@@ -46,8 +49,26 @@ def _app_path(exe):
     return None
 
 
+# Mac：.app 里的可执行文件（在 /Applications 和 ~/Applications 里找）
+_MAC_BROWSERS = (('Google Chrome.app/Contents/MacOS/Google Chrome', 'Chrome'),
+                 ('Microsoft Edge.app/Contents/MacOS/Microsoft Edge', 'Edge'),
+                 ('Chromium.app/Contents/MacOS/Chromium', 'Chromium'),
+                 ('Brave Browser.app/Contents/MacOS/Brave Browser', 'Brave'))
+
+
+def _find_mac_browser():
+    for rel, name in _MAC_BROWSERS:
+        for root in ('/Applications', os.path.expanduser('~/Applications')):
+            path = os.path.join(root, rel)
+            if os.path.isfile(path) and os.access(path, os.X_OK):
+                return path, name
+    return None, ''
+
+
 def find_browser():
     """电脑上的 Edge（优先）或 Chrome：返回 (路径, 名字)；都没有返回 (None, '')。"""
+    if IS_MAC:
+        return _find_mac_browser()
     env = os.environ.get
     roots = [env('ProgramFiles(x86)'), env('ProgramFiles'), env('LOCALAPPDATA')]
     cands = [('msedge.exe', 'Edge', r'Microsoft\Edge\Application\msedge.exe'),
@@ -63,7 +84,31 @@ def find_browser():
 
 
 def available():
-    return os.name == 'nt' and bool(find_browser()[0])
+    return (IS_WIN or IS_MAC) and bool(find_browser()[0])
+
+
+def _kill_tree(proc_or_pid, force=True):
+    """结束浏览器（它是多进程的：连它启动的子进程一起）。force=False 是正常关闭（像点窗口的 ×）。"""
+    pid = proc_or_pid if isinstance(proc_or_pid, int) else proc_or_pid.pid
+    if IS_WIN:
+        subprocess.run(['taskkill', *(['/F', '/T'] if force else []), '/PID', str(pid)], capture_output=True,
+                       creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        return
+    sig = signal.SIGKILL if force else signal.SIGTERM      # Chrome 收到 SIGTERM 会正常退出、把 Cookie 写回磁盘
+    try:
+        os.killpg(pid, sig)         # 浏览器是用 start_new_session 启动的：整组结束
+    except OSError:
+        try:
+            os.kill(pid, sig)
+        except OSError:
+            pass
+
+
+def _popen_kw():
+    """启动浏览器进程的参数：Windows 不弹黑窗口；Mac 放进单独的进程组（结束时整组结束）。"""
+    if IS_WIN:
+        return {'creationflags': getattr(subprocess, 'CREATE_NO_WINDOW', 0)}
+    return {'start_new_session': True}
 
 
 # ---------------------------------------------------------------- CDP 连接
@@ -172,7 +217,7 @@ class Browser:
         args.append(url)
         # 这个进程在软件的 Job 里：软件退出（包括崩溃）时它跟着结束，不会留下开着调试端口的浏览器
         self.proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                     stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+                                     stderr=subprocess.DEVNULL, **_popen_kw())
         try:
             self.cdp = Cdp(self._wait_ws())
         except Exception:
@@ -236,8 +281,12 @@ class Browser:
             pass
         if self.proc.poll() is None:
             # 浏览器是多进程的：连它启动的子进程一起结束
-            subprocess.run(['taskkill', '/F', '/T', '/PID', str(self.proc.pid)], capture_output=True,
-                           creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            _kill_tree(self.proc)
+            if not IS_WIN:
+                try:
+                    self.proc.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    pass
         try:
             os.remove(_PORT_FILE)
         except OSError:
@@ -252,8 +301,24 @@ class Browser:
 _NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
 
+def _mac_profile_processes():
+    needle = f'--user-data-dir={PROFILE_DIR}'
+    try:
+        out = subprocess.run(['ps', '-axww', '-o', 'pid=,command='], capture_output=True, text=True, timeout=20).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    rows = []
+    for line in out.split('\n'):
+        parts = line.strip().split(None, 1)
+        if len(parts) == 2 and parts[0].isdigit() and needle in parts[1]:
+            rows.append((int(parts[0]), '--type=' not in parts[1]))
+    return rows
+
+
 def profile_processes():
     """用这个配置目录运行着的浏览器进程：[(进程号, 是不是主进程)]。"""
+    if not IS_WIN:
+        return _mac_profile_processes()
     needle = PROFILE_DIR.replace("'", "''")
     ps = ("Get-CimInstance Win32_Process -Filter \"Name='msedge.exe' OR Name='chrome.exe'\" | "
           f"Where-Object {{ $_.CommandLine -and $_.CommandLine.Contains('{needle}') }} | "
@@ -282,7 +347,8 @@ def open_plain(url):
     os.makedirs(PROFILE_DIR, exist_ok=True)
     subprocess.Popen([exe, f'--user-data-dir={PROFILE_DIR}', '--no-first-run', '--no-default-browser-check',
                       '--disable-background-mode', url],
-                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                     stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                     **({} if IS_WIN else {'start_new_session': True}))
 
 
 def plain_open():
@@ -295,13 +361,13 @@ def close_plain(timeout=10):
     procs = profile_processes()
     for pid, main in procs:
         if main:
-            subprocess.run(['taskkill', '/PID', str(pid)], capture_output=True, creationflags=_NO_WINDOW)
+            _kill_tree(pid, force=False)
     t0 = time.monotonic()
     while procs and time.monotonic() - t0 < timeout:
         time.sleep(0.5)
         procs = profile_processes()
     for pid, _main in procs:
-        subprocess.run(['taskkill', '/F', '/T', '/PID', str(pid)], capture_output=True, creationflags=_NO_WINDOW)
+        _kill_tree(pid)
     if procs:
         time.sleep(1)
 

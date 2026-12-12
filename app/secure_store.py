@@ -3,12 +3,18 @@
 B站登录、网站 Cookie 这类能直接当成账号用的东西不落明文：
 - Windows：用系统的 DPAPI 加密，只有当前 Windows 用户能解开（和谷歌云盘令牌、网盘账号同一种做法）。
 - 安卓：android_bridge 启动时用 set_backend() 装上 Kotlin 端的加解密（密钥在 Android Keystore 里，导不出来）。
+- macOS：AES-256-GCM，主密钥（随机 32 字节）存在当前用户的「登录」钥匙串里，只有当前 Mac 用户能取出
+  （和 DPAPI 一样绑定系统用户；换电脑 / 换用户解不开）。网盘引擎的密钥也由它派生（engine_key_hex）。
 文件格式：4 字节标记 + 密文。读出来只放在内存里，不写临时文件。
 """
 import ctypes
+import hashlib
+import hmac
 import http.cookiejar
 import json
 import os
+import subprocess
+import sys
 import threading
 
 MAGIC = b'VDS1'             # 加密的
@@ -45,14 +51,106 @@ def dpapi(data, protect):
         kernel32.LocalFree(out.pbData)
 
 
+# ---------------------------------------------------------------- macOS 钥匙串 + AES-GCM
+_KC_SERVICE = 'VideoDownloader'         # 钥匙串里那一项的「名称」（钥匙串访问 App 里能看到）
+_KC_ACCOUNT = 'master-key'
+_KC_ITEM_NOT_FOUND = 44                 # security 命令：找不到这一项
+_KC_DUPLICATE = 45                      # security 命令：已经有了（同时有两个进程在建）
+_SECURITY = '/usr/bin/security'
+_mac_state = {'key': None, 'failed': False}
+
+
+def _security(*args):
+    return subprocess.run([_SECURITY, *args], capture_output=True, text=True, timeout=30)
+
+
+def _mac_master_key():
+    """钥匙串里的主密钥；第一次用时生成一个存进去。取不到（钥匙串锁着、被拒绝……）返回 None，这次运行不再试。
+    用系统自带的 security 命令读写：钥匙串项的访问权限记的是 /usr/bin/security（苹果签名、不会变），
+    所以软件更新、重新打包后也不会每次弹出「允许访问钥匙串」的询问。"""
+    with _lock:
+        if _mac_state['key'] or _mac_state['failed']:
+            return _mac_state['key']
+        try:
+            for _attempt in (1, 2):
+                r = _security('find-generic-password', '-s', _KC_SERVICE, '-a', _KC_ACCOUNT, '-w')
+                text = r.stdout.strip()
+                if r.returncode == 0 and len(text) == 64:
+                    _mac_state['key'] = bytes.fromhex(text)
+                    break
+                if r.returncode != _KC_ITEM_NOT_FOUND:
+                    raise OSError(f'读取钥匙串失败（{r.returncode}）：{r.stderr.strip()}')
+                key = os.urandom(32)
+                r = _security('add-generic-password', '-s', _KC_SERVICE, '-a', _KC_ACCOUNT, '-w', key.hex(),
+                              '-l', '链接解析下载器', '-j', '加密保存在本机的登录信息（B站、网站 Cookie、网盘账号）')
+                if r.returncode == 0:
+                    _mac_state['key'] = key
+                    break
+                if r.returncode != _KC_DUPLICATE:
+                    raise OSError(f'写入钥匙串失败（{r.returncode}）：{r.stderr.strip()}')
+                # 别的进程刚建好：回到上面再读一次
+        except (OSError, subprocess.SubprocessError, ValueError):
+            _mac_state['failed'] = True
+        if not _mac_state['key']:
+            _mac_state['failed'] = True
+        return _mac_state['key']
+
+
+def _subkey(purpose):
+    master = _mac_master_key()
+    return hmac.new(master, purpose, hashlib.sha256).digest() if master else None
+
+
+def _aes():
+    try:
+        from Cryptodome.Cipher import AES     # pycryptodomex：yt-dlp 的依赖，电脑版本来就带着
+        return AES
+    except ImportError:
+        return None
+
+
+def _mac_backend():
+    """(加密, 解密)；钥匙串或加密库不可用时返回 None（退回不加密，和以前的非 Windows 平台一样）。"""
+    if sys.platform != 'darwin':
+        return None
+    aes = _aes()
+    key = _subkey(b'secure_store') if aes else None
+    if not key:
+        return None
+
+    def enc(data):
+        nonce = os.urandom(12)
+        c = aes.new(key, aes.MODE_GCM, nonce=nonce)
+        ct, tag = c.encrypt_and_digest(data)
+        return nonce + ct + tag
+
+    def dec(body):
+        if len(body) < 28:
+            raise ValueError('加密数据不完整')
+        c = aes.new(key, aes.MODE_GCM, nonce=body[:12])
+        return c.decrypt_and_verify(body[12:-16], body[-16:])     # 被改过 / 换了钥匙串时抛 ValueError
+    return enc, dec
+
+
+def engine_key_hex():
+    """Mac：交给网盘引擎的 AES-256 密钥（64 位十六进制，见 pan/cmd/pan-engine/protect.go）；取不到返回 ''。"""
+    key = _subkey(b'pan-engine') if sys.platform == 'darwin' else None
+    return key.hex() if key else ''
+
+
+def _active_backend():
+    return _backend or _mac_backend()
+
+
 def available():
-    """这台设备能不能真的加密（安卓装了 Keystore 后端，或者是 Windows）"""
-    return bool(_backend) or os.name == 'nt'
+    """这台设备能不能真的加密（安卓装了 Keystore 后端、Windows，或者 Mac 的钥匙串可用）"""
+    return bool(_active_backend()) or os.name == 'nt'
 
 
 def protect(data):
-    if _backend:
-        return MAGIC + _backend[0](data)
+    backend = _active_backend()
+    if backend:
+        return MAGIC + backend[0](data)
     if os.name == 'nt':
         return MAGIC + dpapi(data, True)
     return MAGIC_PLAIN + data
@@ -64,8 +162,9 @@ def unprotect(blob):
         return body
     if head != MAGIC:
         raise ValueError('不是加密的登录信息文件')
-    if _backend:
-        return _backend[1](body)
+    backend = _active_backend()
+    if backend:
+        return backend[1](body)
     if os.name == 'nt':
         return dpapi(body, False)
     raise OSError('这台设备解不开这个文件')

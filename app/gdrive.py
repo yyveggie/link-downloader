@@ -12,7 +12,6 @@
 - 上传完不保留本地文件时，本地文件移到回收站（不是彻底删除）。
 """
 import base64
-import ctypes
 import hashlib
 import http.server
 import json
@@ -146,17 +145,9 @@ def file_md5(path, cancelled=lambda: False):
 
 
 def to_recycle_bin(path):
-    """移到回收站（可以恢复）；失败返回 False。"""
-    if os.name != 'nt':
-        return False
-
-    class SHFILEOPSTRUCTW(ctypes.Structure):
-        _fields_ = [('hwnd', ctypes.c_void_p), ('wFunc', ctypes.c_uint), ('pFrom', ctypes.c_wchar_p),
-                    ('pTo', ctypes.c_wchar_p), ('fFlags', ctypes.c_uint16), ('fAnyOperationsAborted', ctypes.c_int),
-                    ('hNameMappings', ctypes.c_void_p), ('lpszProgressTitle', ctypes.c_wchar_p)]
-    # FO_DELETE=3；FOF_ALLOWUNDO|FOF_NOCONFIRMATION|FOF_SILENT|FOF_NOERRORUI
-    op = SHFILEOPSTRUCTW(None, 3, os.path.abspath(path) + '\0', None, 0x40 | 0x10 | 0x4 | 0x400, 0, None, None)
-    return ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op)) == 0 and not os.path.exists(path)
+    """移到回收站 / Mac 的废纸篓（可以恢复）；失败返回 False。安卓上不做（返回 False）。"""
+    from .osutil import move_to_trash
+    return move_to_trash(path)
 
 
 # ---------------------------------------------------------------- 登录

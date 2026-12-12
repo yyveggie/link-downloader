@@ -1,7 +1,11 @@
-"""Windows：去掉系统标题栏，界面一直铺到窗口顶部（像 Claude 桌面 App），右上角自己画最小化 / 最大化 / 关闭。
+"""去掉系统标题栏，界面一直铺到窗口顶部（像 Claude 桌面 App）。
 
-做法：保留系统窗口边框（拖边缘改大小、贴边分屏、窗口阴影和动画都还在），只在 WM_NCCALCSIZE 里把顶部的标题栏去掉；
-WM_NCHITTEST 里告诉系统：顶部 TITLE_H 高度内的空白处是「标题栏」（可以拖动窗口、双击最大化），最上面几个像素可以拖动改高度。
+Windows：右上角自己画最小化 / 最大化 / 关闭。保留系统窗口边框（拖边缘改大小、贴边分屏、窗口阴影和动画都还在），
+只在 WM_NCCALCSIZE 里把顶部的标题栏去掉；WM_NCHITTEST 里告诉系统：顶部 TITLE_H 高度内的空白处是「标题栏」
+（可以拖动窗口、双击最大化），最上面几个像素可以拖动改高度。
+
+macOS：标题栏变透明、内容铺到最上面（Qt 的 ExpandedClientAreaHint + NoTitleBarBackgroundHint），
+红黄绿三个按钮还是系统的，在左上角（侧边栏最上面一行让开它们）；顶部 TITLE_H 高度内的空白处拖动窗口、双击缩放。
 """
 import ctypes
 import ctypes.wintypes as wt
@@ -9,13 +13,20 @@ import sys
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QAbstractButton, QAbstractSpinBox, QComboBox, QHBoxLayout, QLineEdit, QWidget
+from PySide6.QtWidgets import (
+    QAbstractButton, QAbstractSpinBox, QApplication, QComboBox, QHBoxLayout, QLineEdit, QWidget,
+)
 
 from .theme import c
 
+IS_MAC = sys.platform == 'darwin'
 TITLE_H = 36            # 顶部可以拖动窗口的高度（逻辑像素）：和 Claude 桌面 App 主窗口的标题栏一样高
 BTN_W = 46
-CAPTION_W = BTN_W * 3   # 右上角三个窗口按钮占的宽度：放在标题栏这一行的页面按钮要让开这一段
+# 右上角三个窗口按钮占的宽度：放在标题栏这一行的页面按钮要让开这一段（Mac 的按钮在左上角，不用让）
+CAPTION_W = 0 if IS_MAC else BTN_W * 3
+# Mac：左上角红黄绿三个按钮占的宽度（侧边栏最上面一行从这里往右排）、透明标题栏的高度
+MAC_LIGHTS_W = 78
+MAC_TITLEBAR_H = 28
 
 WM_NCCALCSIZE, WM_NCHITTEST = 0x0083, 0x0084
 WM_POWERBROADCAST, PBT_APMRESUMESUSPEND, PBT_APMRESUMEAUTOMATIC = 0x0218, 0x0007, 0x0012
@@ -125,6 +136,78 @@ def _interactive(w, win):
     return False
 
 
+def _mac_window_style(win):
+    """Mac：隐藏标题文字（标题栏透明后它会压在界面上），再加一个空的紧凑工具栏——
+    这样标题栏变成 38 高、红黄绿按钮垂直居中，正好和界面最上面那一行（TITLE_H）对齐。
+    失败了（系统改了接口）就保持默认样子，不影响使用。"""
+    try:
+        objc = ctypes.cdll.LoadLibrary('/usr/lib/libobjc.A.dylib')
+        objc.sel_registerName.restype = ctypes.c_void_p
+        objc.sel_registerName.argtypes = [ctypes.c_char_p]
+        objc.objc_getClass.restype = ctypes.c_void_p
+        objc.objc_getClass.argtypes = [ctypes.c_char_p]
+        addr = ctypes.cast(objc.objc_msgSend, ctypes.c_void_p).value
+
+        def send(restype, obj, sel, *args):
+            f = ctypes.CFUNCTYPE(restype, ctypes.c_void_p, ctypes.c_void_p, *[type(a) for a in args])(addr)
+            return f(obj, objc.sel_registerName(sel), *args)
+
+        nswin = send(ctypes.c_void_p, ctypes.c_void_p(int(win.winId())), b'window')
+        if not nswin:
+            return False
+        nswin = ctypes.c_void_p(nswin)
+        send(None, nswin, b'setTitleVisibility:', ctypes.c_long(1))           # NSWindowTitleHidden
+        if not send(ctypes.c_void_p, nswin, b'toolbar'):
+            cf = ctypes.cdll.LoadLibrary('/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation')
+            cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+            cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+            ident = ctypes.c_void_p(cf.CFStringCreateWithCString(None, b'VideoDownloader.main', 0x08000100))
+            tb = send(ctypes.c_void_p, ctypes.c_void_p(objc.objc_getClass(b'NSToolbar')), b'alloc')
+            tb = ctypes.c_void_p(send(ctypes.c_void_p, ctypes.c_void_p(tb), b'initWithIdentifier:', ident))
+            send(None, tb, b'setShowsBaselineSeparator:', ctypes.c_bool(False))
+            send(None, nswin, b'setToolbar:', tb)
+            send(None, nswin, b'setToolbarStyle:', ctypes.c_long(4))          # NSWindowToolbarStyleUnifiedCompact
+        return True
+    except (OSError, AttributeError, TypeError, ValueError):
+        return False
+
+
+class _MacTitleDrag(QObject):
+    """Mac：透明标题栏下面是界面自己的控件，系统不再管拖动；顶部 TITLE_H 内的空白处按下时交给系统拖动窗口，双击缩放。"""
+
+    def __init__(self, win):
+        super().__init__(win)
+        self.win = win
+
+    def _hit(self, obj, ev):
+        if not isinstance(obj, QWidget) or obj.window() is not self.win or ev.button() != Qt.LeftButton:
+            return False
+        if QApplication.activePopupWidget() is not None or QApplication.activeModalWidget() is not None:
+            return False
+        pos = self.win.mapFromGlobal(ev.globalPosition().toPoint())
+        if not (0 <= pos.y() < TITLE_H and 0 <= pos.x() < self.win.width()):
+            return False
+        return not _interactive(self.win.childAt(pos), self.win)
+
+    def eventFilter(self, obj, ev):
+        t = ev.type()
+        if t not in (QEvent.MouseButtonPress, QEvent.MouseButtonDblClick):
+            return False
+        pos = self.win.mapFromGlobal(ev.globalPosition().toPoint()) if isinstance(obj, QWidget) else None
+        if pos is None or obj is not (self.win.childAt(pos) or self.win):
+            return False            # 只在最先收到这次按下的控件上处理一次（没处理的事件还会一层层传给父控件）
+        if t == QEvent.MouseButtonPress and self._hit(obj, ev):
+            handle = self.win.windowHandle()
+            if handle is not None and handle.startSystemMove():
+                return True
+        elif t == QEvent.MouseButtonDblClick and self._hit(obj, ev):
+            if self.win.isFullScreen():
+                return True
+            self.win.showNormal() if self.win.isMaximized() else self.win.showMaximized()
+            return True
+        return False
+
+
 class Frameless(QObject):
     """装在主窗口上：MainWindow.nativeEvent 把消息交给 native_event()。"""
 
@@ -132,8 +215,20 @@ class Frameless(QObject):
         super().__init__(win)
         self.win = win
         self.enabled = sys.platform == 'win32'
+        self.mac = IS_MAC
         self.buttons = None
         self.on_resume = None       # 电脑从睡眠 / 休眠中醒来时调用（WM_POWERBROADCAST，顺便在这里接）
+        self.on_fullscreen = None   # Mac：进入 / 退出全屏时调用 fn(是否全屏)（全屏时没有红黄绿按钮，侧边栏不用让开）
+        if self.mac:
+            win.setWindowFlag(Qt.ExpandedClientAreaHint, True)      # 内容铺到标题栏下面
+            win.setWindowFlag(Qt.NoTitleBarBackgroundHint, True)    # 标题栏透明（不画背景、不显示标题文字的底）
+            # Qt 默认让布局躲开标题栏（safe area），那样最上面会空出一条：界面自己让开红黄绿按钮
+            win.setAttribute(Qt.WA_ContentsMarginsRespectsSafeArea, False)
+            self._drag = _MacTitleDrag(win)
+            QApplication.instance().installEventFilter(self._drag)
+            win.installEventFilter(self)
+            self._was_full = False
+            return
         if not self.enabled:
             return
         self.u = _user32()
@@ -142,6 +237,9 @@ class Frameless(QObject):
 
     def apply(self):
         """窗口第一次显示后调用：让系统重新计算边框（去掉标题栏）"""
+        if self.mac:
+            _mac_window_style(self.win)
+            return
         if not self.enabled:
             return
         hwnd = int(self.win.winId())
@@ -150,6 +248,14 @@ class Frameless(QObject):
         self.buttons.sync()
 
     def eventFilter(self, obj, ev):
+        if self.mac:
+            if obj is self.win and ev.type() == QEvent.WindowStateChange:
+                full = self.win.isFullScreen()
+                if full != self._was_full:
+                    self._was_full = full
+                    if self.on_fullscreen is not None:
+                        self.on_fullscreen(full)
+            return False
         if obj is self.win and ev.type() in (QEvent.Resize, QEvent.WindowStateChange, QEvent.Show,
                                               QEvent.ActivationChange, QEvent.ChildAdded):
             if self.buttons is not None:

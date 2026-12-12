@@ -9,6 +9,10 @@ if sys.stdout is None or sys.stderr is None:
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+# Mac：从访达 / 程序坞启动时 PATH 里没有 Homebrew 的目录（ffmpeg、node、deno 常装在那里）
+from app.osutil import fix_mac_path  # noqa: E402
+fix_mac_path()
+
 if getattr(sys, 'frozen', False):
     # 打包版：如果在设置里更新过解析内核，优先使用 core_update 文件夹里的新版本
     from app import core_update

@@ -55,7 +55,7 @@ def rich(text):
     out = html.escape(text, quote=False)
     out = re.sub(r'\[([^\]]+)\]\((?:[^)]+)\)', r'\1', out)
     code_bg = _mix(c('text'), c('panel'), 0.08)
-    out = re.sub(r'`([^`]+)`', lambda m: f'<span style="font-family: Consolas, \'Cascadia Mono\', monospace; '
+    out = re.sub(r'`([^`]+)`', lambda m: f'<span style="font-family: Consolas, Menlo, \'Cascadia Mono\', monospace; '
                                          f'background-color: {code_bg};">&nbsp;{m.group(1)}&nbsp;</span>', out)
     out = re.sub(r'\*\*([^*]+)\*\*', lambda m: f'<span style="font-weight: 600; color: {c("text").name()};">'
                                                f'{m.group(1)}</span>', out)

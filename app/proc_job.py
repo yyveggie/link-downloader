@@ -9,11 +9,18 @@ Windows 上父进程退出不会带走子进程：退出软件时如果正在合
 
 软件自己不进 Job：用 os.startfile 打开的播放器、资源管理器是用户要留着用的，不能跟着软件一起关。
 需要留下来的子进程（重启软件时的新进程）用 `with proc_job.detached():` 启动。
+
+macOS 没有 Job Object：记下启动过的子进程，软件正常退出时把还在运行的结束掉（崩溃时做不到；
+网盘引擎发现标准输入断了会自己保存退出，ffmpeg 这类会留下来，比 Windows 弱一些）。
 """
+import atexit
 import ctypes
+import os
+import signal
 import subprocess
 import sys
 import threading
+import weakref
 from contextlib import contextmanager
 from ctypes import wintypes
 
@@ -43,11 +50,53 @@ class _ExtendedLimits(ctypes.Structure):
                 ('PeakProcessMemoryUsed', ctypes.c_size_t), ('PeakJobMemoryUsed', ctypes.c_size_t)]
 
 
+_children = weakref.WeakSet()       # macOS：启动过的子进程
+
+
+def _reap_children():
+    """软件退出时结束还在运行的子进程（macOS）。"""
+    procs = [p for p in list(_children) if p.poll() is None]
+    for p in procs:
+        try:
+            p.terminate()
+        except OSError:
+            pass
+    for p in procs:
+        try:
+            p.wait(timeout=2)
+        except (subprocess.TimeoutExpired, OSError):
+            try:
+                if getattr(p, '_vd_group', False):
+                    os.killpg(p.pid, signal.SIGKILL)    # 浏览器之类自己再开子进程的：整组结束
+                else:
+                    p.kill()
+            except OSError:
+                pass
+
+
+def _install_posix():
+    global _job
+    _job = 'posix'
+    original = subprocess.Popen.__init__
+
+    def init(self, *args, **kwargs):
+        original(self, *args, **kwargs)
+        if not getattr(_local, 'detached', 0):
+            self._vd_group = bool(kwargs.get('start_new_session') or kwargs.get('process_group') == 0)
+            _children.add(self)
+
+    subprocess.Popen.__init__ = init
+    atexit.register(_reap_children)
+    return True
+
+
 def install():
-    """程序启动时调用一次。返回是否生效（不是 Windows、或系统不允许时返回 False，软件照常运行）。"""
+    """程序启动时调用一次。返回是否生效（系统不允许时返回 False，软件照常运行）。"""
     global _job
     if _job is not None:
         return True
+    if sys.platform == 'darwin':
+        return _install_posix()
     if sys.platform != 'win32':
         return False
     try:

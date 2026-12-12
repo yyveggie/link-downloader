@@ -1,5 +1,8 @@
 # 链接解析下载器
 
+> **这是非官方的 Mac 版 fork。** 原项目是 [MoyerZhang-Claude/link-downloader](https://github.com/MoyerZhang-Claude/link-downloader)（Windows、安卓），原作者不维护 macOS；这个 fork 加上了 macOS 版，其余部分和原项目一致。
+> Mac 版到本仓库的 [Releases](https://github.com/yyveggie/link-downloader/releases/latest) 下载 `LinkDownloader-x.x.x-macos-arm64.dmg`，说明见 [mac/README.md](mac/README.md)。Mac 版的问题请在本仓库提，不要打扰原作者。
+
 ## 使用条款与免责声明
 
 - **用途范围**：本项目主要用于技术研究、学习与个人备份。用户仅可处理其本人依法享有合法权利或已取得权利人明确授权的内容。

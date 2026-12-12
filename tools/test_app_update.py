@@ -1,6 +1,6 @@
 """app_update 的单元测试：用伪造的 GitHub 发布信息检查版本比较、安装包选择和发布说明的分组。
 
-运行：.venv\\Scripts\\python.exe tools\\test_app_update.py
+运行：.venv\\Scripts\\python.exe tools\\test_app_update.py（Mac：.venv/bin/python tools/test_app_update.py）
 """
 import hashlib
 import http.server
@@ -63,6 +63,38 @@ class ParseRelease(unittest.TestCase):
 
     def test_no_digest(self):
         self.assertEqual(app_update.parse_release(release(digest=None), 'windows', '1.0')['digest'], '')
+
+
+class MacRelease(unittest.TestCase):
+    """Mac 版：按芯片选 dmg，Windows / 安卓的文件不算；发布说明里 [电脑版] 和 [Mac版] 都显示，[Windows] 不显示。"""
+
+    def _rel(self, names):
+        return {'html_url': 'https://example.invalid/release', 'body': '', 'assets': [
+            {'name': n, 'size': 1, 'browser_download_url': f'https://example.invalid/{n}', 'digest': ''} for n in names]}
+
+    def test_windows_and_android_files_are_not_mac(self):
+        self.assertIsNone(app_update.parse_release(release(), 'macos', '1.0'))
+
+    def test_picks_own_arch_or_universal(self):
+        orig = app_update._mac_arch
+        try:
+            for arch in ('arm64', 'x86_64'):
+                app_update._mac_arch = lambda a=arch: a
+                rel = app_update.parse_release(self._rel(['LinkDownloader-9.9.9-macos-arm64.dmg',
+                                                          'LinkDownloader-9.9.9-macos-x86_64.dmg']), 'macos', '1.0')
+                self.assertEqual(rel['name'], f'LinkDownloader-9.9.9-macos-{arch}.dmg')
+            rel = app_update.parse_release(self._rel(['LinkDownloader-9.9.9-macos.dmg']), 'macos', '1.0')
+            self.assertEqual(rel['version'], '9.9.9')
+            app_update._mac_arch = lambda: 'x86_64'
+            self.assertIsNone(app_update.parse_release(self._rel(['LinkDownloader-9.9.9-macos-arm64.dmg']), 'macos', '1.0'))
+        finally:
+            app_update._mac_arch = orig
+
+    def test_notes_filter(self):
+        notes = '## 更新内容\n### 新功能\n- [电脑版] 两种电脑都有\n- [Windows] 只有 Windows\n- [Mac版] 只有 Mac\n- [安卓版] 手机'
+        self.assertEqual(app_update.parse_notes(notes, 'macos')[0]['items'], ['两种电脑都有', '只有 Mac'])
+        self.assertEqual(app_update.parse_notes(notes, 'windows')[0]['items'], ['两种电脑都有', '只有 Windows'])
+        self.assertEqual(app_update.parse_notes(notes, 'android')[0]['items'], ['手机'])
 
 
 class ParseNotes(unittest.TestCase):

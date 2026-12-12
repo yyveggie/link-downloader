@@ -3,6 +3,7 @@
 看 GitHub 上最新的发布（Release）。电脑版和安卓版不一定同时更新（比如 v2.1.1 只有安卓版变了），
 所以不看发布的标签，而是看附件文件名里的版本号：
   LinkDownloader-2.1.1-android.apk / LinkDownloader-2.1.0-windows-setup.exe / LinkDownloader-2.1.0-windows.zip
+  / LinkDownloader-2.1.0-macos-arm64.dmg（Mac 版：-macos.dmg、-macos-arm64.dmg、-macos-x86_64.dmg 或 .zip）
 
 发布说明的格式约定（README「发布流程」里也写了）：
 
@@ -11,6 +12,7 @@
     - 一条一行，可以用 **粗体** 和 `行内代码`
     - [电脑版] 只适用于电脑版的条目加这个前缀
     - [安卓版] 只适用于安卓版的
+    - [Windows] / [Mac版] 只适用于其中一种电脑的（[电脑版] 两种电脑都显示）
     ### 改进
     - …
     ### 修复
@@ -21,20 +23,35 @@
 import hashlib
 import json
 import os
+import platform as _platform
 import re
+import sys
 import urllib.request
 
 from . import APP_VERSION
 
-REPO = 'MoyerZhang-Claude/link-downloader'
+# Mac 版由 fork 发布（原项目不发布 Mac 版）；Windows、安卓照旧查原项目
+REPO = 'yyveggie/link-downloader' if sys.platform == 'darwin' else 'MoyerZhang-Claude/link-downloader'
 RELEASES_PAGE = f'https://github.com/{REPO}/releases/latest'
 _API = f'https://api.github.com/repos/{REPO}/releases/latest'
 
 _ASSET = {
     'windows': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-windows(?:-setup\.exe|\.zip)$'),
     'android': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-android\.apk$'),
+    'macos': re.compile(r'^LinkDownloader-(\d+(?:\.\d+)*)-macos(?:-(arm64|x86_64|universal))?\.(?:dmg|zip)$'),
 }
-_PLATFORM_TAGS = {'windows': ('电脑版', 'Windows', 'PC', '桌面版'), 'android': ('安卓版', 'Android', '手机版')}
+_PLATFORM_TAGS = {'windows': ('电脑版', 'Windows', 'PC', '桌面版'), 'android': ('安卓版', 'Android', '手机版'),
+                  'macos': ('电脑版', 'PC', '桌面版', 'Mac版', 'Mac', 'macOS')}
+
+
+def desktop_platform():
+    """电脑版查更新用的平台名。"""
+    return 'macos' if sys.platform == 'darwin' else 'windows'
+
+
+def _mac_arch():
+    m = _platform.machine().lower()
+    return 'arm64' if m in ('arm64', 'aarch64') else 'x86_64'
 GROUPS = ('新功能', '改进', '修复')
 
 
@@ -53,7 +70,7 @@ def parse_notes(body, platform):
                     and not lines[i].strip().startswith('###')), len(lines))
         lines = lines[start + 1:end]
     mine = _PLATFORM_TAGS.get(platform, ())
-    others = [t for p, tags in _PLATFORM_TAGS.items() if p != platform for t in tags]
+    others = [t for p, tags in _PLATFORM_TAGS.items() if p != platform for t in tags if t not in mine]
     groups, plain = [], []
     cur = None
     skipping = False
@@ -108,6 +125,8 @@ def parse_release(data, platform, current=APP_VERSION):
         m = rx.match(a.get('name') or '')
         if not m:
             continue
+        if platform == 'macos' and m.group(2) not in (None, 'universal', _mac_arch()):
+            continue                    # 另一种芯片的 Mac 版
         v = m.group(1)
         # 同一版本有安装包和压缩包时，优先给安装包
         if best is None or _norm(v) > _norm(best) or (v == best and a['name'].endswith('-setup.exe')):

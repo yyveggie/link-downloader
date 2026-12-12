@@ -1,10 +1,11 @@
-"""网盘部分：和后台的网盘下载引擎（pan-engine.exe，Go 编写，源码在 pan/）通信。
+"""网盘部分：和后台的网盘下载引擎（pan-engine.exe / Mac 版 pan-engine，Go 编写，源码在 pan/）通信。
 
 引擎负责百度网盘、夸克网盘、123云盘、Mega 的分享解析、扫码登录和多连接下载（原 PanDL 网盘下载器的核心），
 还有磁力链接 / BT 种子（打开 = 取种子信息、列文件，一个种子一个下载任务）；
 这里只把界面的操作转成请求，把引擎推来的任务变化、进度转成 Qt 信号。
 
-数据目录：%APPDATA%\\VideoDownloader\\pan（任务列表、加密保存的网盘账号、网盘下载设置）。
+数据目录：用户数据目录下的 pan 文件夹（任务列表、加密保存的网盘账号、网盘下载设置）。
+Mac 版没有 DPAPI：网盘账号用钥匙串里的密钥加密，启动引擎时通过环境变量 PAN_ENGINE_KEY 交给它（和安卓版一样）。
 第一次启动时，如果用过 PanDL，会把它保存的网盘账号复制过来，不用重新扫码。
 """
 import itertools
@@ -20,14 +21,15 @@ import time
 
 from PySide6.QtCore import QObject, QTimer, Signal
 
-from . import APP_VERSION
+from . import APP_VERSION, secure_store
 from .bilibili import DATA_DIR as USER_DIR
 from .config import ROOT
+from .osutil import IS_WIN, exe, user_base
 
 log = logging.getLogger(__name__)
 
 DATA_DIR = os.path.join(USER_DIR, 'pan')
-OLD_PANDL_DIR = os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'PanDL')
+OLD_PANDL_DIR = os.path.join(user_base(), 'PanDL')
 
 # 平台 ID → 名称（顺序就是界面里的顺序）
 PROVIDERS = {'baidu': '百度网盘', 'quark': '夸克网盘', 'pan123': '123云盘', 'mega': 'Mega',
@@ -71,14 +73,17 @@ def magnet_links(text):
 
 
 def engine_path():
-    """打包版在 _internal 里；源码运行时在 pan/bin（用 编译网盘引擎.bat 生成）。"""
+    """打包版在 _internal 里（Mac 版在 .app/Contents/Frameworks）；源码运行时在 pan/bin
+    （Windows 用 编译网盘引擎.bat 生成，Mac 用 mac/build_engine.sh）。"""
     if getattr(sys, 'frozen', False):
-        return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(sys.executable)), 'pan-engine.exe')
-    return os.path.join(ROOT, 'pan', 'bin', 'pan-engine.exe')
+        return os.path.join(getattr(sys, '_MEIPASS', os.path.dirname(sys.executable)), exe('pan-engine'))
+    return os.path.join(ROOT, 'pan', 'bin', exe('pan-engine'))
 
 
 def migrate_pandl_accounts():
     """用过 PanDL 网盘下载器时，把它保存的网盘账号复制过来（同一个 Windows 用户才能解密，换电脑无效）。"""
+    if not IS_WIN:
+        return          # PanDL 只有 Windows 版
     src = os.path.join(OLD_PANDL_DIR, 'accounts.dat')
     dst = os.path.join(DATA_DIR, 'accounts.dat')
     if os.path.isfile(src) and not os.path.exists(dst):
@@ -141,10 +146,18 @@ class Engine(QObject):
             return
         migrate_pandl_accounts()
         os.makedirs(DATA_DIR, exist_ok=True)
+        env = None
+        if not IS_WIN:
+            # Mac：网盘账号的加密密钥（来自钥匙串）。拿不到钥匙串时不传，引擎退回不加密（和以前的非 Windows 平台一样）
+            key = secure_store.engine_key_hex()
+            if key:
+                env = dict(os.environ, PAN_ENGINE_KEY=key)
+            else:
+                log.warning('没有取到钥匙串里的密钥：网盘账号这次不加密保存')
         try:
             self.proc = subprocess.Popen(
                 [exe, '-data', DATA_DIR, '-download', download_dir, '-app-version', APP_VERSION],
-                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env,
                 creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         except OSError as e:
             self._fail(f'网盘解析组件启动失败：{e}')

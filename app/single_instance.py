@@ -1,4 +1,8 @@
-"""Windows 单实例锁及唤醒通知；进程退出后由系统自动释放。"""
+"""单实例锁及唤醒通知；进程退出后由系统自动释放。
+
+Windows：命名互斥量 + 事件。macOS：数据目录里的锁文件（flock）+ 唤醒请求文件
+（从访达双击已经在运行的 .app 时系统直接把它切到前台，不会启动第二个进程；这里管的是源码运行、命令行启动）。
+"""
 import ctypes
 import hashlib
 import os
@@ -25,13 +29,63 @@ def default_name():
     return base + '.' + hashlib.sha1(os.path.normcase(os.path.abspath(DATA)).encode('utf-8')).hexdigest()[:12]
 
 
-class SingleInstance:
+class _PosixInstance:
+    """macOS（以及其他类 Unix）：flock 锁住数据目录里的 instance.lock；第二个进程留下 instance.activate 请主进程弹出窗口。"""
+
+    def __init__(self):
+        from .config import DATA
+        self.primary = True
+        self._fd = None
+        self._activate = os.path.join(DATA, 'instance.activate')
+        try:
+            import fcntl
+            os.makedirs(DATA, exist_ok=True)
+            self._fd = os.open(os.path.join(DATA, 'instance.lock'), os.O_RDWR | os.O_CREAT, 0o600)
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except BlockingIOError:
+                self.primary = False
+                os.close(self._fd)
+                self._fd = None
+                with open(self._activate, 'w', encoding='utf-8') as f:
+                    f.write(str(os.getpid()))
+                return
+            try:
+                os.remove(self._activate)       # 上次留下的请求已经没用了
+            except OSError:
+                pass
+        except OSError:
+            self.primary = True                 # 锁不了（只读的数据目录之类）：照常运行
+
+    def activation_requested(self):
+        if not self.primary or not os.path.exists(self._activate):
+            return False
+        try:
+            os.remove(self._activate)
+        except OSError:
+            pass
+        return True
+
+    def close(self):
+        if self._fd is not None:
+            try:
+                os.close(self._fd)              # 关掉文件锁就放开了
+            except OSError:
+                pass
+            self._fd = None
+
+
+def SingleInstance(name=None):  # noqa: N802 - 以前是类名，调用方式不变
+    if sys.platform == 'win32':
+        return _WinInstance(name)
+    return _PosixInstance()
+
+
+class _WinInstance:
     def __init__(self, name=None):
         name = name or default_name()
         self._mutex = self._event = None
         self.primary = True
-        if sys.platform != 'win32':
-            return
         self._kernel = ctypes.WinDLL('kernel32', use_last_error=True)
         for name_, args, result in (
             ('CreateMutexW', [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR], wintypes.HANDLE),

@@ -7,7 +7,6 @@
 import base64
 import logging
 import os
-import subprocess
 
 import shiboken6
 from PySide6.QtCore import QPoint, QRectF, QSize, Qt, QTimer, Signal
@@ -20,6 +19,8 @@ from PySide6.QtWidgets import (
 from . import icons, theme, ui
 from .folder_dialog import TextDialog
 from .history import PAN
+from .osutil import open_path
+from .osutil import reveal as reveal_file
 from .pan import (
     COMPLETED, FAILED, LOGIN_PROVIDERS, PAUSED, PROVIDERS, QUEUED, RUNNING, Batch, Engine, fmt_bytes, human_eta, now,
 )
@@ -61,19 +62,19 @@ def file_icon(name, is_dir=False):
 
 
 def reveal(path):
-    """在资源管理器里显示文件（文件夹就直接打开）。"""
+    """在资源管理器 / 访达里显示文件（文件夹就直接打开）。"""
     if not path:
         return
     if os.path.isfile(path):
-        subprocess.Popen(['explorer', '/select,', os.path.normpath(path)])
+        reveal_file(path)
     elif os.path.isdir(path):
-        os.startfile(path)
+        open_path(path)
     else:
         parent = os.path.dirname(path)
         while parent and not os.path.isdir(parent) and os.path.dirname(parent) != parent:
             parent = os.path.dirname(parent)
         if parent and os.path.isdir(parent):
-            os.startfile(parent)
+            open_path(parent)
 
 
 def pixmap_from_data_uri(uri):
@@ -833,7 +834,7 @@ class PanCard(Card):
         ic = lambda name: icons.icon(name, c('text2'))   # noqa: E731
         url = self.link.get('url', '')
         m.addAction(ic('copy'), '复制分享链接', lambda: QGuiApplication.clipboard().setText(self.share_url()))
-        m.addAction(ic('external'), '在浏览器里打开', lambda: os.startfile(url) if url else None)
+        m.addAction(ic('external'), '在浏览器里打开', lambda: open_path(url) if url else None)
         if self.state == 'list':
             m.addAction(ic('refresh'), '重新读取', lambda: self.open())
         m.addSeparator()
@@ -1005,7 +1006,7 @@ class PanBatchView(Card):
         if st['total'] and st['done'] == st['total']:
             path = self.batch.location(self.win.pan)
             if path and os.path.exists(path):
-                os.startfile(path)
+                open_path(path)
 
     def _primary(self):
         st = self.batch.stats(self.win.pan)
@@ -1016,7 +1017,7 @@ class PanBatchView(Card):
         elif st['total'] and st['done'] == st['total']:
             path = self.batch.location(self.win.pan)
             if path and os.path.exists(path):
-                os.startfile(path)
+                open_path(path)
             else:
                 self.win.notify('文件已被移动或删除', 'error')
 
@@ -1203,7 +1204,7 @@ class QRLoginDialog(QDialog):
         self.status = _label('正在获取二维码…', 'meta')
         self.status.setAlignment(Qt.AlignCenter)
         v.addWidget(self.status)
-        note = _label('登录信息加密保存在本机（只有当前 Windows 用户能解开），只用于下载网盘分享。', 'hint', wrap=True)
+        note = _label(f'登录信息加密保存在本机（只有{OS_USER}能解开），只用于下载网盘分享。', 'hint', wrap=True)
         v.addWidget(note)
         btns = QHBoxLayout()
         token = _button('粘贴凭证登录…', self._token, 'ghost')

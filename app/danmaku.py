@@ -3,6 +3,7 @@
 生成的 .ass 与视频同名放在一起，PotPlayer、MPC-HC、VLC、mpv 等播放器会自动加载，离线观看也有弹幕。
 """
 import re
+import sys
 import xml.etree.ElementTree as ET
 
 SCROLL_SECONDS = 8.0      # 滚动弹幕从右到左用时
@@ -53,7 +54,12 @@ def parse_xml(data):
     return items
 
 
-def to_ass(items, width=1920, height=1080, font='Microsoft YaHei', base_size=None):
+# 弹幕字体：Windows 微软雅黑；Mac 苹方（Mac 上没有微软雅黑，libass 会随便找一个替代）
+_ASS_FONT = 'PingFang SC' if sys.platform == 'darwin' else 'Microsoft YaHei'
+
+
+def to_ass(items, width=1920, height=1080, font=None, base_size=None):
+    font = font or _ASS_FONT
     width, height = int(width or 1920), int(height or 1080)
     base = base_size or _base_size(width, height)
     alpha = f'{round((1 - OPACITY) * 255):02X}'
@@ -213,6 +219,9 @@ _NO_WINDOW = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 # 生成弹幕版要把整个视频重新编码一遍，会把 CPU 占满：ffmpeg 用「低于正常」的优先级跑，
 # 这样电脑上别的程序和软件自己的界面不会跟着变卡（空闲的 CPU 它照样全用上，速度基本不受影响）
 _LOW_PRIORITY = getattr(subprocess, 'BELOW_NORMAL_PRIORITY_CLASS', 0)
+_EXE = '.exe' if os.name == 'nt' else ''
+# Mac 上没有「低于正常」的优先级类：用系统自带的 nice 降低 ffmpeg 的优先级（效果一样）
+_NICE = ['/usr/bin/nice', '-n', '10'] if sys.platform == 'darwin' and os.path.isfile('/usr/bin/nice') else []
 _TMP_PREFIX = 'danmaku_tmp_'
 
 
@@ -264,13 +273,14 @@ def burn(ffmpeg, video, ass_file, out_path, fps=60, duration=None, on_progress=N
         # ass 滤镜对路径里的盘符冒号、方括号等很敏感：复制成简单文件名，并在临时目录里运行
         shutil.copyfile(ass_file, os.path.join(work, 'dm.ass'))
         tmp_out = os.path.join(work, 'out.mp4')
-        has_cover = _has_cover(os.path.join(os.path.dirname(ffmpeg), 'ffprobe.exe'), os.path.abspath(video))
+        ffprobe = os.path.join(os.path.dirname(ffmpeg), 'ffprobe' + _EXE)
+        has_cover = _has_cover(ffprobe, os.path.abspath(video))
         # 弹幕只画到主画面上；原视频里嵌的封面（attached_pic）原样带过去，资源管理器里照样显示封面
         maps = ['-map', '0:v:0', '-map', '0:a?'] + (
             ['-map', '0:v:1', '-c:v:1', 'copy', '-disposition:v:1', 'attached_pic'] if has_cover else [])
-        cmd = [ffmpeg, '-hide_banner', '-v', 'error', '-y', '-i', os.path.abspath(video), *maps,
+        cmd = [*_NICE, ffmpeg, '-hide_banner', '-v', 'error', '-y', '-i', os.path.abspath(video), *maps,
                '-filter:v:0', f'fps={fps},ass=dm.ass',
-               *_encoder_args(os.path.join(os.path.dirname(ffmpeg), 'ffprobe.exe'), os.path.abspath(video), fps),
+               *_encoder_args(ffprobe, os.path.abspath(video), fps),
                '-c:a', 'copy', '-movflags', '+faststart', '-progress', 'pipe:1', '-nostats', tmp_out]
         proc = subprocess.Popen(cmd, cwd=work, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                 creationflags=_NO_WINDOW | _LOW_PRIORITY, text=True, encoding='utf-8', errors='replace')

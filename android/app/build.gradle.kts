@@ -102,6 +102,7 @@ val syncPythonCore = tasks.register<Sync>("syncPythonCore") {
         include("__init__.py", "core.py", "extractors.py", "collection.py", "bilibili.py", "danmaku.py", "config.py",
             "history.py", "fastdl.py", "fastfd.py", "bili_lists.py", "core_update.py", "app_update.py", "gdrive.py", "cloud_guide.py", "secure_store.py", "runtime_update.py",
             "page_sniff.py", "sniffer.py", "browser.py", "comments.py", "comment_page.py",
+            "osutil.py",     // 平台差异（Windows / Mac / 安卓），core.py、config.py 等都要用
             "fonts/VDSans-Regular.ttf", "fonts/VDSans-SemiBold.ttf", "fonts/VDSerif-Regular.ttf", "fonts/VDSerif-SemiBold.ttf",
             "fonts/OFL.txt")       // 评论存档网页里嵌的英文字体（SIL OFL）
     }

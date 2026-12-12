@@ -4,18 +4,22 @@ import shutil
 import sys
 from dataclasses import asdict, dataclass, field, fields
 
+from .osutil import IS_MAC, exe, find_tool_dir, user_base
+
 
 def app_root():
-    """程序所在目录：源码运行时为项目根目录，打包后为 exe 所在目录。只放程序文件（ffmpeg、网盘引擎等），不写数据。"""
+    """程序所在目录：源码运行时为项目根目录，打包后为 exe 所在目录（Mac 版是 .app/Contents/MacOS）。
+    只放程序文件（ffmpeg、网盘引擎等），不写数据。"""
     if getattr(sys, 'frozen', False):
         return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def data_root():
-    """用户数据目录 %APPDATA%\\VideoDownloader：设置、下载历史、未完成的任务、网站登录信息、头像、日志、内核更新。
-    装在 Program Files 里也能写；卸载 / 升级软件不会丢。B站登录和网盘账号本来就在这里。"""
-    return os.path.join(os.environ.get('APPDATA') or os.path.expanduser('~'), 'VideoDownloader')
+    """用户数据目录：设置、下载历史、未完成的任务、网站登录信息、头像、日志、内核更新。
+    Windows 是 %APPDATA%\\VideoDownloader，macOS 是 ~/Library/Application Support/VideoDownloader。
+    装在 Program Files / 应用程序 里也能写；卸载 / 升级软件不会丢。B站登录和网盘账号本来就在这里。"""
+    return os.path.join(user_base(), 'VideoDownloader')
 
 
 ROOT = app_root()
@@ -115,10 +119,11 @@ COOKIE_MODES = {
     'file': 'cookies.txt 文件',
 }
 
+_SEP = '/' if IS_MAC else '\\'       # 界面上举例的路径分隔符
 SUBFOLDER_MODES = {
     'none': '不分文件夹（全部放在下载目录）',
-    'platform': '按平台（如 Download\\B站\\）',
-    'platform_uploader': '按平台 + 作者（如 Download\\B站\\UP主名\\）',
+    'platform': f'按平台（如 Download{_SEP}B站{_SEP}）',
+    'platform_uploader': f'按平台 + 作者（如 Download{_SEP}B站{_SEP}UP主名{_SEP}）',
 }
 
 SUB_LANG_MODES = {
@@ -128,6 +133,8 @@ SUB_LANG_MODES = {
 }
 
 BROWSERS = ['firefox', 'edge', 'chrome', 'brave', 'opera', 'vivaldi', 'chromium']
+if IS_MAC:
+    BROWSERS = ['safari', 'chrome'] + [b for b in BROWSERS if b != 'chrome']      # yt-dlp 在 Mac 上也能读 Safari 的 Cookie
 
 
 @dataclass
@@ -219,7 +226,10 @@ class Settings:
 
 
 def ffmpeg_dir():
+    """ffmpeg / ffprobe 所在的文件夹：程序自带的优先；Mac 版没有自带时用系统里装的（比如 brew install ffmpeg）。"""
     for d in (os.path.join(ROOT, 'ffmpeg'), os.path.join(getattr(sys, '_MEIPASS', ROOT), 'ffmpeg')):
-        if os.path.isfile(os.path.join(d, 'ffmpeg.exe')):
+        if os.path.isfile(os.path.join(d, exe('ffmpeg'))):
             return d
+    if IS_MAC:
+        return find_tool_dir('ffmpeg', 'ffprobe')
     return None
