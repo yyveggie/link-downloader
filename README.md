@@ -2,6 +2,11 @@
 
 **English** · [中文](#中文)
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="mac/screenshot-dark.png">
+  <img alt="Link Downloader on macOS" src="mac/screenshot-light.png">
+</picture>
+
 An unofficial macOS port of [Link Downloader](https://github.com/MoyerZhang-Claude/link-downloader) by MoyerZhang-Claude.
 The original project only supports Windows and Android; this fork adds a Mac version. The rest of the code is the same.
 
@@ -99,3 +104,15 @@ mac/build_mac.sh    # 打包成 dist/链接解析下载器.app 和 .dmg
 第三方组件各自遵循自己的许可证：yt-dlp（Unlicense）、PySide6 / Qt（LGPL-3.0）、anacrolix/torrent（MPL-2.0）、FFmpeg（LGPL / GPL）。
 
 Mac 版的问题请在本仓库提，不要打扰原作者。
+
+---
+
+## Screenshots from the original project · 原项目截图
+
+Windows · 电脑版
+
+![Windows 版界面](界面设计/电脑版界面预览.png)
+
+Android · 安卓版
+
+![安卓版界面](界面设计/安卓版界面预览.png)
